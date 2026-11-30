@@ -150,11 +150,11 @@ async function main() {
 
   // 7. 相册删除事件 → 调用 deleteImage 接口
   console.log('== 场景7：相册删除同步删除图仓原图 ==')
-  function makeRemoveCtx({ token, deleteResp }) {
+  function makeRemoveCtx({ token, deleteResp, removeRemote }) {
     const seen = { remove: null, notifications: [], deleteBody: null, deleteUrl: null }
     const ctx = {
       helper: { uploader: { register() {} } },
-      getConfig: () => (token === undefined ? null : { token }),
+      getConfig: () => (token === undefined ? null : { token, removeRemote }),
       Request: {
         request: async (opt) => {
           if (String(opt.url).includes('deleteImage')) {
@@ -236,6 +236,48 @@ async function main() {
     console.log('  PASS: 未配置 token 时不请求，提示正确')
   } else {
     console.log('  FAIL: 未配置 token 处理不符')
+    process.exitCode = 1
+  }
+
+  // 10. 配置项「相册删除时同步删除图仓」= 关闭 → 不发请求、不提示
+  console.log('== 场景10：关闭同步删除开关 ==')
+  const rm4 = makeRemoveCtx({ token: 'fake-token', removeRemote: false, deleteResp: { code: '200' } })
+  plugin(rm4.ctx).register()
+  rm4.seen.remove([{ type: 'tucang', md5: 'abc', imgUrl: 'https://img.tucang.cc/x.png' }])
+  await new Promise((r) => setTimeout(r, 20))
+  console.log('  delete url:', rm4.seen.deleteUrl, '| notifications:', JSON.stringify(rm4.seen.notifications))
+  if (!rm4.seen.deleteUrl && rm4.seen.notifications.length === 0) {
+    console.log('  PASS: 关闭开关后不请求云端、不弹提示')
+  } else {
+    console.log('  FAIL: 关闭开关后仍有云端操作')
+    process.exitCode = 1
+  }
+
+  // 11. 配置项缺省（老配置没这个字段）→ 默认开启
+  console.log('== 场景11：配置缺省时默认开启 ==')
+  const rm5 = makeRemoveCtx({ token: 'fake-token', deleteResp: { code: '200' } })
+  plugin(rm5.ctx).register()
+  rm5.seen.remove([{ type: 'tucang', md5: 'abc' }])
+  await new Promise((r) => setTimeout(r, 20))
+  console.log('  delete url:', rm5.seen.deleteUrl, '| notifications:', JSON.stringify(rm5.seen.notifications))
+  if (rm5.seen.deleteUrl && rm5.seen.notifications[0] && rm5.seen.notifications[0].body.includes('1')) {
+    console.log('  PASS: 缺省按开启处理')
+  } else {
+    console.log('  FAIL: 缺省行为不符')
+    process.exitCode = 1
+  }
+
+  // 12. 配置表单包含 removeRemote 开关，默认开启
+  console.log('== 单元：removeRemote 配置字段 ==')
+  const cfgCtx = makeCtx({ token: 't', simulateResponse: 'success' })
+  plugin(cfgCtx.ctx).register()
+  const cfgFields = cfgCtx.holder.registered.config()
+  const sw = cfgFields.find((f) => f.name === 'removeRemote')
+  console.log('  removeRemote:', JSON.stringify(sw))
+  if (sw && sw.type === 'confirm' && sw.default === true && sw.alias && sw.alias.includes('删除')) {
+    console.log('  PASS: 开关字段类型/默认值/名称正确')
+  } else {
+    console.log('  FAIL: 开关字段不符')
     process.exitCode = 1
   }
 }
