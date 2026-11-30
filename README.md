@@ -38,7 +38,7 @@ npm install ./picgo-plugin-tucang
 1. 关闭 PicGo。
 2. 把 `picgo-plugin-tucang` 整个文件夹复制到 PicGo 数据目录的 `node_modules` 下：
    - Windows：`%APPDATA%\picgo\node_modules\picgo-plugin-tucang\`
-3. 编辑 `%APPDATA%\picgo\package.json`，在 `dependencies` 中加入 `"picgo-plugin-tucang": "1.3.0"`。
+3. 编辑 `%APPDATA%\picgo\package.json`，在 `dependencies` 中加入 `"picgo-plugin-tucang": "1.4.0"`。
 4. 编辑 `%APPDATA%\picgo\data.json` 的 `picgoPlugins` 加入 `"picgo-plugin-tucang": true`（`data.bak.json` / `config.snapshot.json` 如有也同步）。
 5. 重启 PicGo，在「图床设置」中即可看到「图仓」。
 
@@ -46,13 +46,14 @@ npm install ./picgo-plugin-tucang
 
 ## 配置
 
-安装后在 PicGo 图床设置中选择「图仓」，有三个配置项：
+安装后在 PicGo 图床设置中选择「图仓」，有四个配置项：
 
 | 配置项 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | Token | password | 是 | 图仓 Token。登录 tucang.cc → 我的 → 设置 → Token 获取 |
 | 文件夹映射 | editor | 否 | 每行一个 `文件夹名=文件夹ID`，例如：`博客图片=123`。**修改名称即可重命名下拉选项**；留空则只能上传根目录 |
 | 上传文件夹 | list（下拉） | 否 | 自动读取"文件夹映射"生成选项，选择要上传的文件夹；留空上传根目录 |
+| 相册删除时同步删除图仓 | confirm（开关） | 否 | 默认开启。开启时在 PicGo 相册删除图仓图片会连云端原图一起删；关闭后相册删除只影响本地记录 |
 
 文件夹 ID 获取：登录 tucang.cc → 图片管理 → 进入文件夹后查看对应的数字 ID。
 
@@ -76,6 +77,7 @@ npm install ./picgo-plugin-tucang
 在 PicGo 相册中删除图仓的图片（右键 → 删除，或选中后按删除键并确认），插件会自动调用图仓删除接口，把云端原图一并删掉，成功后弹出「已从图仓删除 N 张图片」提示。
 
 - 只处理图床类型为 `tucang` 的记录，其他图床的图片不会被误删
+- 开关「相册删除时同步删除图仓」默认开启；关掉后相册删除只影响本地记录，不动云端
 - 未填 Token、或老记录里既没有 md5、直链里也解析不到 md5 时，只跳过云端删除并提示，不影响相册本地删除
 - 删除依赖同一个 Token，换了账号后请同步修改
 

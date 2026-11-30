@@ -151,13 +151,16 @@ function notify(ctx, title, body) {
  * 其余图床的记录原样跳过，避免误删。
  */
 async function handleRemove(ctx, files) {
+  const config = ctx.getConfig('picBed.tucang') || {}
+  // 用户关掉开关时，相册删除只影响本地，不动云端
+  if (config.removeRemote === false) return
+
   const list = (Array.isArray(files) ? files : [files]).filter(
     (f) => f && (f.type === 'tucang' || (!f.type && /tucang\.cc/i.test(String(f.imgUrl || ''))))
   )
   if (!list.length) return
 
-  const config = ctx.getConfig('picBed.tucang')
-  if (!config || !config.token) {
+  if (!config.token) {
     notify(ctx, '图仓', '未配置 Token，已跳过云端删除')
     return
   }
@@ -216,6 +219,14 @@ module.exports = (ctx) => {
           },
           required: false,
           message: '选择要上传到的文件夹（留空上传根目录）',
+        },
+        {
+          name: 'removeRemote',
+          type: 'confirm',
+          alias: '相册删除时同步删除图仓',
+          default: true,
+          required: false,
+          message: '在 PicGo 相册里删除图片时，是否同时删除图仓云端原图',
         },
       ],
       async handle(ctx) {
