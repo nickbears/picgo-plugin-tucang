@@ -13,6 +13,7 @@ const fs = require('fs')
 const FormData = require('form-data')
 
 const API_UPLOAD = 'https://api.tucang.cc/api/v1/upload'
+const API_DELETE = 'https://api.tucang.cc/api/v1/deleteImage'
 
 /**
  * 解析"文件夹映射"文本：每行一个 "名称=ID"，或直接写一个纯 ID。
@@ -59,6 +60,22 @@ function getFileName(file) {
 }
 
 /**
+ * 把 PicGo 的 Request 响应统一成对象。
+ * 兼容 axios 风格（resp.data 为响应体）与 JSON 字符串响应体。
+ */
+function normalizeBody(resp) {
+  let body = resp && resp.data !== undefined ? resp.data : resp
+  if (typeof body === 'string') {
+    try {
+      body = JSON.parse(body)
+    } catch (e) {
+      // 解析失败则按原字符串处理
+    }
+  }
+  return body
+}
+
+/**
  * 上传单张图片到图仓。
  * 接口：POST https://api.tucang.cc/api/v1/upload（multipart/form-data）
  * 成功返回：{ code:"200", msg:"请求成功", data:{ url, md5 }, success:true }
@@ -76,17 +93,9 @@ async function uploadOne(ctx, file, token, folderId) {
     body: form,
   })
 
-  // 兼容 axios 风格的 response（resp.data 为响应体）；部分情况下响应体是 JSON 字符串
-  let body = resp && resp.data ? resp.data : resp
-  if (typeof body === 'string') {
-    try {
-      body = JSON.parse(body)
-    } catch (e) {
-      // 解析失败则按原字符串处理
-    }
-  }
+  const body = normalizeBody(resp)
 
-  if (body && body.code === '200' && body.data && body.data.url) {
+  if (body && String(body.code) === '200' && body.data && body.data.url) {
     return {
       fileName: getFileName(file),
       imgUrl: body.data.url,
@@ -96,6 +105,77 @@ async function uploadOne(ctx, file, token, folderId) {
 
   const msg = (body && body.msg) || JSON.stringify(body)
   throw new Error(`图仓上传失败：${msg}`)
+}
+
+/**
+ * 从相册记录里取 md5。
+ * 优先用上传时写入的 md5；老记录没有 md5 时从图片直链里解析
+ * （图仓直链形如 https://img.tucang.cc/api/image/show/<md5>，也兼容 URL 中带 32 位 md5 的情况）。
+ */
+function pickMd5(file) {
+  if (!file) return ''
+  if (file.md5) return String(file.md5).trim()
+  const url = String(file.imgUrl || file.url || '')
+  const hex = url.match(/([a-fA-F0-9]{32})/)
+  if (hex) return hex[1].toLowerCase()
+  const show = url.match(/\/image\/show\/([^/?#]+)/i)
+  if (show) return show[1]
+  return ''
+}
+
+/**
+ * 批量删除图仓图片。
+ * 接口：POST https://api.tucang.cc/api/v1/deleteImage（application/json）
+ * 参数：{ token, md5s: string[] }
+ */
+async function deleteImages(ctx, md5s, token) {
+  const resp = await ctx.Request.request({
+    method: 'POST',
+    url: API_DELETE,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token, md5s }),
+  })
+  return normalizeBody(resp)
+}
+
+function notify(ctx, title, body) {
+  try {
+    ctx.emit('notification', { title, body })
+  } catch (e) {
+    // 部分环境（picgo-core CLI）没有 notification，忽略即可
+  }
+}
+
+/**
+ * 处理 PicGo 相册删除事件：只处理图床类型为 tucang 的图片，
+ * 其余图床的记录原样跳过，避免误删。
+ */
+async function handleRemove(ctx, files) {
+  const list = (Array.isArray(files) ? files : [files]).filter(
+    (f) => f && (f.type === 'tucang' || (!f.type && /tucang\.cc/i.test(String(f.imgUrl || ''))))
+  )
+  if (!list.length) return
+
+  const config = ctx.getConfig('picBed.tucang')
+  if (!config || !config.token) {
+    notify(ctx, '图仓', '未配置 Token，已跳过云端删除')
+    return
+  }
+
+  const md5s = Array.from(new Set(list.map(pickMd5).filter(Boolean)))
+  if (!md5s.length) {
+    notify(ctx, '图仓', '未能识别图片 md5，已跳过云端删除')
+    return
+  }
+
+  const body = await deleteImages(ctx, md5s, config.token)
+  const code = body && String(body.code)
+  if (code === '200') {
+    notify(ctx, '图仓', `已从图仓删除 ${md5s.length} 张图片`)
+  } else {
+    const msg = (body && body.msg) || JSON.stringify(body)
+    notify(ctx, '图仓', `云端删除失败：${msg}`)
+  }
 }
 
 module.exports = (ctx) => {
@@ -150,9 +230,21 @@ module.exports = (ctx) => {
         }
       },
     })
+
+    // 相册里删除图片时同步删除图仓上的原图
+    if (typeof ctx.on === 'function') {
+      ctx.on('remove', (files) => {
+        handleRemove(ctx, files).catch((err) => {
+          notify(ctx, '图仓', `云端删除失败：${err && err.message ? err.message : err}`)
+        })
+      })
+    }
   }
   return { register }
 }
 
 // 供测试使用
 module.exports.parseFolders = parseFolders
+module.exports.pickMd5 = pickMd5
+module.exports.deleteImages = deleteImages
+module.exports.handleRemove = handleRemove
