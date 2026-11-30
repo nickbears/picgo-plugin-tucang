@@ -1,6 +1,6 @@
 'use strict'
 
-// 本地 mock 测试：不依赖真实图仓 Token，验证插件注册、联动配置与上传流程逻辑。
+// 本地 mock 测试：不依赖真实图仓 Token，验证插件注册、联动配置、上传与删除流程逻辑。
 const plugin = require('./src/index.js')
 
 function makeCtx({ token, folderMap, folder, simulateResponse }) {
@@ -132,6 +132,111 @@ async function main() {
     process.exitCode = 1
   } catch (err) {
     console.log('  PASS: 正确抛出 ->', err.message)
+  }
+
+  // 6. pickMd5 单元验证
+  console.log('== 单元：pickMd5 ==')
+  const md5FromField = plugin.pickMd5({ md5: 'ABC123', imgUrl: 'https://img.tucang.cc/x.png' })
+  const md5FromShow = plugin.pickMd5({ imgUrl: 'https://img.tucang.cc/api/image/show/d41d8cd98f00b204e9800998ecf8427e' })
+  const md5FromHex = plugin.pickMd5({ imgUrl: 'https://img.tucang.cc/d41d8cd98f00b204e9800998ecf8427e.jpg' })
+  const md5None = plugin.pickMd5({ imgUrl: 'https://img.tucang.cc/tucang.jpg' })
+  console.log('  field:', md5FromField, '| show:', md5FromShow, '| hex:', md5FromHex, '| none:', JSON.stringify(md5None))
+  if (md5FromField === 'ABC123' && md5FromShow === 'd41d8cd98f00b204e9800998ecf8427e' && md5FromHex === 'd41d8cd98f00b204e9800998ecf8427e' && md5None === '') {
+    console.log('  PASS: md5 解析正确（字段 > 直链，无 md5 返回空）')
+  } else {
+    console.log('  FAIL: md5 解析不符')
+    process.exitCode = 1
+  }
+
+  // 7. 相册删除事件 → 调用 deleteImage 接口
+  console.log('== 场景7：相册删除同步删除图仓原图 ==')
+  function makeRemoveCtx({ token, deleteResp }) {
+    const seen = { remove: null, notifications: [], deleteBody: null, deleteUrl: null }
+    const ctx = {
+      helper: { uploader: { register() {} } },
+      getConfig: () => (token === undefined ? null : { token }),
+      Request: {
+        request: async (opt) => {
+          if (String(opt.url).includes('deleteImage')) {
+            seen.deleteUrl = opt.url
+            seen.deleteBody = JSON.parse(opt.body)
+            const body = deleteResp
+            return typeof body === 'string' ? body : { data: body }
+          }
+          return { data: {} }
+        },
+      },
+      on(event, cb) {
+        if (event === 'remove') seen.remove = cb
+      },
+      emit(event, payload) {
+        if (event === 'notification') seen.notifications.push(payload)
+      },
+    }
+    return { ctx, seen }
+  }
+
+  const rm = makeRemoveCtx({ token: 'fake-token', deleteResp: { code: '200', msg: '删除成功', success: true } })
+  plugin(rm.ctx).register()
+  const files = [
+    { fileName: 'a.png', type: 'tucang', md5: 'aaa111', imgUrl: 'https://img.tucang.cc/api/image/show/aaa111' },
+    { fileName: 'b.png', type: 'tucang', imgUrl: 'https://img.tucang.cc/api/image/show/b52d6e7c8f90a1b2c3d4e5f60718293a' },
+    { fileName: 'c.png', type: 'github', imgUrl: 'https://raw.githubusercontent.com/x/y.png' },
+    { fileName: 'd.png', type: 'github', imgUrl: 'https://img.tucang.cc/api/image/show/keepme' },
+  ]
+  if (!rm.seen.remove) {
+    console.log('  FAIL: 未注册 remove 事件')
+    process.exitCode = 1
+  } else {
+    rm.seen.remove(files)
+    await new Promise((r) => setTimeout(r, 20))
+    const md5s = (rm.seen.deleteBody && rm.seen.deleteBody.md5s) || []
+    console.log('  delete url:', rm.seen.deleteUrl)
+    console.log('  delete body:', JSON.stringify(rm.seen.deleteBody))
+    console.log('  notifications:', JSON.stringify(rm.seen.notifications))
+    const ok =
+      rm.seen.deleteBody &&
+      rm.seen.deleteBody.token === 'fake-token' &&
+      md5s.length === 2 &&
+      md5s.includes('aaa111') &&
+      md5s.includes('b52d6e7c8f90a1b2c3d4e5f60718293a') &&
+      !md5s.includes('keepme') &&
+      rm.seen.notifications[0] &&
+      rm.seen.notifications[0].body.includes('2')
+    if (ok) {
+      console.log('  PASS: 只删 tucang 记录，md5 汇总正确，成功提示正常')
+    } else {
+      console.log('  FAIL: 删除请求或筛选不符')
+      process.exitCode = 1
+    }
+  }
+
+  // 8. 删除接口返回失败 → 提示失败，不抛未捕获异常
+  console.log('== 场景8：删除接口失败 ==')
+  const rm2 = makeRemoveCtx({ token: 'fake-token', deleteResp: { code: '400', msg: 'Token错误', success: false } })
+  plugin(rm2.ctx).register()
+  rm2.seen.remove([{ type: 'tucang', md5: 'abc', imgUrl: 'https://img.tucang.cc/x.png' }])
+  await new Promise((r) => setTimeout(r, 20))
+  console.log('  notifications:', JSON.stringify(rm2.seen.notifications))
+  if (rm2.seen.notifications[0] && rm2.seen.notifications[0].body.includes('Token错误')) {
+    console.log('  PASS: 失败提示带后端 msg')
+  } else {
+    console.log('  FAIL: 失败提示不符')
+    process.exitCode = 1
+  }
+
+  // 9. 删除时未配置 token → 不发请求，仅提示
+  console.log('== 场景9：删除时未配置 token ==')
+  const rm3 = makeRemoveCtx({ token: undefined, deleteResp: { code: '200' } })
+  plugin(rm3.ctx).register()
+  rm3.seen.remove([{ type: 'tucang', md5: 'abc' }])
+  await new Promise((r) => setTimeout(r, 20))
+  console.log('  delete url:', rm3.seen.deleteUrl, '| notifications:', JSON.stringify(rm3.seen.notifications))
+  if (!rm3.seen.deleteUrl && rm3.seen.notifications[0] && rm3.seen.notifications[0].body.includes('Token')) {
+    console.log('  PASS: 未配置 token 时不请求，提示正确')
+  } else {
+    console.log('  FAIL: 未配置 token 处理不符')
+    process.exitCode = 1
   }
 }
 
