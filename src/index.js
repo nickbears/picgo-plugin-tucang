@@ -236,7 +236,21 @@ module.exports = (ctx) => {
         }
         // 优先使用下拉选择的 folder；兼容旧版本的 folderId 输入
         const folderId = (config.folder || config.folderId || '').toString()
-        for (const file of ctx.input) {
+
+        // PicGo 3.x：transformer 已把待上传项写进 ctx.output。
+        // 这时要就地给每一项补 imgUrl，不能再 push 新项 ——
+        // 否则缺 imgUrl 的原始项会被 PicGo 记成失败，弹窗变成“部分文件上传失败”。
+        if (Array.isArray(ctx.output) && ctx.output.length) {
+          for (const file of ctx.output) {
+            const ret = await uploadOne(ctx, file, config.token, folderId)
+            file.imgUrl = ret.imgUrl
+            if (ret.md5) file.md5 = ret.md5
+          }
+          return
+        }
+
+        // PicGo 2.x / CLI：output 由上传器自行填充
+        for (const file of ctx.input || []) {
           ctx.output.push(await uploadOne(ctx, file, config.token, folderId))
         }
       },
