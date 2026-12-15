@@ -280,6 +280,35 @@ async function main() {
     console.log('  FAIL: 开关字段不符')
     process.exitCode = 1
   }
+
+  // 13. PicGo 3.x：transformer 已预填 output（无 imgUrl），上传器必须就地补 imgUrl 且不新增项
+  console.log('== 场景13：PicGo 3.x output 预填（就地补 imgUrl）==')
+  {
+    const holder3 = { registered: null }
+    const item = { buffer: Buffer.from('fake'), fileName: 'x.png', extname: '.png' }
+    const ctx3 = {
+      helper: { uploader: { register(id, u) { holder3.registered = { ...u, name: id } } } },
+      getConfig: () => ({ token: 'fake-token', folderMap: 'a=1', folder: '1' }),
+      input: ['C:\\tmp\\x.png'],
+      output: [item],
+      Request: {
+        request: async () => ({
+          data: { code: '200', msg: '请求成功', data: { url: 'https://img.tucang.cc/api/image/show/abc123', md5: 'abc123' }, success: true },
+        }),
+      },
+    }
+    plugin(ctx3).register()
+    await holder3.registered.handle.call(holder3.registered, ctx3)
+    const total = ctx3.output.length
+    const withoutUrl = ctx3.output.filter((i) => !i.imgUrl).length
+    console.log('  output 项数:', total, '| 无 imgUrl 项:', withoutUrl, '| imgUrl:', ctx3.output[0] && ctx3.output[0].imgUrl, '| md5:', ctx3.output[0] && ctx3.output[0].md5)
+    if (total === 1 && withoutUrl === 0 && ctx3.output[0].imgUrl === 'https://img.tucang.cc/api/image/show/abc123' && ctx3.output[0].md5 === 'abc123') {
+      console.log('  PASS: 就地补 imgUrl，未新增项（PicGo 3.x 不会误判失败）')
+    } else {
+      console.log('  FAIL: 3.x 就地补写不符')
+      process.exitCode = 1
+    }
+  }
 }
 
 main().catch((err) => {
